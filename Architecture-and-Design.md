@@ -40,8 +40,8 @@ fast e-graph implementation written in Rust. As such, the Engine itself is also
 written in Rust.
 
 ### PEG Translator
-The PEG translator is implemented in the `serializer.peg.PegTranslator` class. This
-class has the following API:
+The entry point to the PEG Translator is implemented in the
+`serializer.peg.PegTranslator` class. This class has the following API:
 
 ```java
 public class PegTranslator {
@@ -75,17 +75,42 @@ The Translator visits the AST produced by JavaParser using the visitor pattern.
 This is implemented in the `serializer.peg.PegStmtVisitor` and
 `serializer.peg.PegExprVisitor` classes.
 
-### The PegNode Class
-This is the Java representation of the PEG language. This is all contained in
-the `serializer.peg.PegNode` class. There are literals, such as `StringLit`,
-`BoolLit`, and `IntLit`, and opnodes, all extending the `OpNode` class.
+The design of the PEG Translator relies on a number of different ideas, such as
+the notion of a PEG node, the notion of a Context, etc. The following
+subsections each describe one of these concepts and point to the location in the
+source that implements it. I'm deferring implementation details to an
+implementation section (TODO).
 
-None of the constructors should be accessed directly. Rather, there are a series
-of static methods, such as `opnode(...)`, `heap(...)`, `phi(...)`,
-`intLit(...)`, etc, that build these as needed. While we can think of these
-roughly as nodes in an AST, behind the scenes there is some memoization logic,
-called _deduplication_, that prevents duplicate versions of an identical node.
-Deduplication is especially important for writing these to file; without it
-there is exponential blowup in the size of a PEG.
+### The PEG Node
+The PEG node is central to translation, since this describes the target format
+for the translator to output. A PEG node can be thought of as a symbol applied
+to zero or more arguments. For instance, the program `a + a` can be represented
+as the `+` symbol applied to two arguments `a` and `a`, and lexically would be
+represented as `(+ a a)`. However, PEG nodes aren't just s-expressions: they also
+_deduplicate_ repeated identical values. In this case, both copies of `a` would
+be identical, so instead of `(+ a a)` being a tree it would actually be a two node
+directed graph with ordered edges (that is, a first edge and a second edge). This
+leads to great space and time savings when used by an e-graph!
 
-### The StmtVisitor Class
+PEG nodes are implemented in `serializer.peg.PegNode`.
+
+Here are a few important PEG nodes:
+* **Phi nodes:** A **phi** node is a ternary symbol `phi` of the form `(phi COND
+  THEN ELSE)`, and should be thought of as an if-then-else expression.
+
+* **Heap nodes:** A **heap** node is a binary symbol `heap` of the form `(heap
+  HEAP-STATE EXCEPTION-STATUS)`. The `HEAP-STATE` is a description of the
+  current heap, tracking things like field writes, method invocations, etc. This
+  is an _approximation_ of the heap. We don't guarantee that identical heaps are
+  identical, only that different heaps cannot be rewritten to one another.
+  
+  The `EXCEPTION-STATUS` is a description of exceptional behavior that may have
+  happened. This includes possible throw statements, possible
+  `NullPointerException`s, etc.
+
+### The Context
+Each program point has some configuration of local variables. These may change
+over time, and may depend on control flow. To store the value of local variables
+at a particular program point we use a Context. A Context is essentially a map
+from local variable names to the PEG node that is associated with them at the
+given program point.
